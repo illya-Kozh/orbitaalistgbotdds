@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Orbitaalist Mobile</title>
+<script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+body { margin:0; font-family: Arial,sans-serif; background:#0f0f0f; color:#fff; }
+.page { display:none; padding:10px; }
+.page.active { display:block; }
+.tabs { position: fixed; bottom:0; left:0; right:0; display:flex; background:#1c1c1c; border-top:1px solid #333; }
+.tab { flex:1; text-align:center; padding:12px; font-size:14px; cursor:pointer; color:#aaa; }
+.tab.active { color:#fff; background:#292929; }
+.btn { width:100%; padding:12px; border:none; border-radius:6px; background:#3a7afe; color:#fff; font-size:16px; margin-top:8px; }
+input { width:100%; padding:10px; border-radius:6px; border:none; margin-top:8px; font-size:16px; }
+.inventory { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:8px; margin-top:8px; }
+.item { background:#222; padding:10px; border-radius:8px; text-align:center; font-size:14px; }
+.item button { margin-top:4px; font-size:12px; padding:4px; width:48%; }
+.case-roll { width:100%; overflow:hidden; border:2px solid #555; background:#111; white-space:nowrap; position:relative; margin-top:10px; height:130px; }
+.case-items { display:inline-block; transition: transform 2s cubic-bezier(.17,.67,.83,.67); }
+.case-item { display:inline-block; width:120px; height:120px; margin:5px; background:#333; border-radius:8px; line-height:120px; font-size:24px; }
+.indicator { position:absolute; top:0; bottom:0; left:50%; width:2px; background:red; }
+.modal { position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.8); display:none; justify-content:center; align-items:center; padding:20px; z-index:1000; }
+.modal-content { background:#111; padding:20px; border-radius:10px; width:100%; max-width:350px; }
+</style>
+</head>
+<body>
+
+<div id="game" class="page active">
+<h2>Свечи трейдинга</h2>
+<div id="chart" style="height:250px;"></div>
+<input type="number" id="bet" placeholder="Ставка (тон)">
+<button class="btn" onclick="startGame()">Играть</button>
+<button class="btn" id="cashoutBtn" onclick="cashout()" style="display:none;background:#28a745;">Забрать</button>
+<p id="gameResult"></p>
+</div>
+
+<div id="cases" class="page">
+<h2>Кейсы</h2>
+<button class="btn" onclick="showPromoModal()">Бесплатный кейс</button>
+<button class="btn" onclick="showCase('small')">Малый кейс (10 тон)</button>
+<button class="btn" onclick="showCase('big')">Большой кейс (50 тон)</button>
+<div id="caseView"></div>
+</div>
+
+<div id="profile" class="page">
+<h2>Профиль</h2>
+<p id="userInfo">Аккаунт</p>
+<p>Баланс: <span id="balance">100</span> тон</p>
+<button class="btn" onclick="recharge()">Пополнить</button>
+<h3>Инвентарь</h3>
+<div class="inventory" id="inventory"></div>
+</div>
+
+<div class="tabs">
+<div class="tab active" onclick="openTab('game',this)">Играть</div>
+<div class="tab" onclick="openTab('cases',this)">Кейсы</div>
+<div class="tab" onclick="openTab('profile',this)">Профиль</div>
+</div>
+
+<div id="promoModal" class="modal">
+<div class="modal-content">
+<h3>Введите промокод</h3>
+<input type="text" id="promoInput" placeholder="Промокод">
+<button class="btn" onclick="applyPromo()">Открыть кейс</button>
+</div>
+</div>
+
+<script>
+let balance = parseInt(localStorage.getItem('balance')) || 100;
+let inventory = JSON.parse(localStorage.getItem('inventory')) || [];
+let chart, candleSeries, interval;
+let activeCase = null;
+let promoUsed = localStorage.getItem('promo_used');
+
+function openTab(page,el){
+document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+document.getElementById(page).classList.add('active');
+document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+el.classList.add('active');
+updateProfile();
+}
+
+function updateProfile(){
+document.getElementById('balance').innerText = balance;
+let invDiv = document.getElementById('inventory');
+invDiv.innerHTML='';
+inventory.forEach((item,i)=>{
+ let div = document.createElement('div');
+ div.className='item';
+ div.innerHTML=item.name+'<br>'+item.rarity+'<br>';
+ let btn1=document.createElement('button'); btn1.innerText='Вывести'; btn1.onclick=()=>withdrawItem(i);
+ let btn2=document.createElement('button'); btn2.innerText='Продать'; btn2.onclick=()=>sellItem(i);
+ div.appendChild(btn1); div.appendChild(btn2);
+ invDiv.appendChild(div);
+});
+localStorage.setItem('balance',balance);
+localStorage.setItem('inventory',JSON.stringify(inventory));
+}
+
+function startGame(){
+let bet=parseInt(document.getElementById('bet').value);
+if(!bet||bet>balance){alert('Неверная ставка'); return;}
+balance-=bet; updateProfile();
+document.getElementById('gameResult').innerText='';
+document.getElementById('cashoutBtn').style.display='block';
+document.getElementById('chart').innerHTML='';
+chart=LightweightCharts.createChart(document.getElementById('chart'),{width:document.getElementById('chart').clientWidth,height:250,layout:{background:{color:'#0f0f0f'},textColor:'#fff'}});
+candleSeries=chart.addCandlestickSeries();
+let time=0, price=100, data=[];
+interval=setInterval(()=>{
+ let open=price, close=price+(Math.random()*10-5), high=Math.max(open,close)+Math.random()*3, low=Math.min(open,close)-Math.random()*3;
+ price=close;
+ data.push({time,time++,open,high,low,close});
+ candleSeries.setData(data);
+},500);
+}
+
+function cashout(){
+clearInterval(interval);
+document.getElementById('cashoutBtn').style.display='none';
+let win=Math.random();
+let prize=null;
+if(win<0.4){
+ prize={name:'🎁 Подарок',rarity:'Редкий',value:Math.floor(Math.random()*50+10)};
+ inventory.push(prize);
+document.getElementById('gameResult').innerText='Вы выиграли: '+prize.name;
+} else document.getElementById('gameResult').innerText='Ставка сгорела';
+updateProfile();
+}
+
+function showCase(type){
+activeCase=type;
+let prizes=type==='small'?['🎁','🎉','🏆']:['💎','🎖️','📱'];
+let caseView=document.getElementById('caseView');
+caseView.innerHTML=`<h3>${type==='small'?'Малый кейс':'Большой кейс'}</h3><div class='case-roll'><div class='case-items' id='rollItems'></div><div class='indicator'></div></div><button class='btn' onclick='rollCase()'>Открыть</button>`;
+let rollItems=document.getElementById('rollItems');
+rollItems.style.transform='translateX(0)';
+for(let i=0;i<30;i++){
+ let it=document.createElement('div'); it.className='case-item'; it.innerText=prizes[Math.floor(Math.random()*prizes.length)]; rollItems.appendChild(it);
+}
+}
+
+function rollCase(){
+if(activeCase==='small'&&balance<10){alert('Нет средств'); return;}
+if(activeCase==='big'&&balance<50){alert('Нет средств'); return;}
+if(activeCase==='small') balance-=10; if(activeCase==='big') balance-=50;
+updateProfile();
+let rollItems=document.getElementById('rollItems');
+let offset=-Math.floor(Math.random()*20+5)*130;
+rollItems.style.transform=`translateX(${offset}px)`;
+setTimeout(()=>{
+ let prize=rollItems.children[Math.min(Math.abs(offset/130)+5, rollItems.children.length-1)].innerText;
+ inventory.push({name:prize,rarity:'Обычный',value:Math.floor(Math.random()*50+10)});
+ alert('Вы получили: '+prize);
+ updateProfile();
+},2000);
+}
+
+function showPromoModal(){
+document.getElementById('promoModal').style.display='flex';
+}
+function applyPromo(){
+let code=document.getElementById('promoInput').value.trim();
+if(code==='ORBITALIS'&&!promoUsed){
+ promoUsed=true; localStorage.setItem('promo_used',true);
+ inventory.push({name:'🎁 Секретный подарок',rarity:'Эпический',value:50});
+ alert('Промо-кейс открыт!');
+ updateProfile();
+ document.getElementById('promoModal').style.display='none';
+} else { alert('Неверный код или уже использован'); }
+}
+
+function recharge(){ alert('Пополнение через Telegram-бота'); }
+
+function withdrawItem(index){
+let item=inventory[index];
+if(window.Telegram&&Telegram.WebApp){
+ Telegram.WebApp.sendData(JSON.stringify({action:'withdraw',item:item}));
+ alert('Запрос на вывод отправлен');
+}
+}
+
+function sellItem(index){
+let item=inventory[index];
+balance+=item.value;
+inventory.splice(index,1);
+updateProfile();
+alert('Вы продали '+item.name+' за '+item.value+' тон');
+}
+
+updateProfile();
+</script>
+</body>
+</html>
